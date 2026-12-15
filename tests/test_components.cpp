@@ -106,3 +106,38 @@ TEST(csv_round_trip) {
     std::vector<Op> tmp;
     CHECK(!readCsv(badIn, tmp, &err));
 }
+
+TEST(csv_rejects_malformed_numbers) {
+    // std::stoull/stoul accept a leading '-' (wrapping to a huge value) and ignore
+    // trailing characters, and a qty above 2^32 - 1 would be silently truncated.
+    const char* bad[] = {
+        "A,-1,B,10,5",          // negative id
+        "A,1,B,10,-5",          // negative qty
+        "A,1,B,10,5x",          // trailing garbage in qty
+        "A,1x,B,10,5",          // trailing garbage in id
+        "A,1,B,1.5,5",          // non-integer price
+        "A,1,B,10,4294967296",  // qty does not fit 32 bits
+        "M,1,S,",               // empty qty
+        "X, 7",                 // leading space
+        "R,1,99999999999,5",    // price does not fit 32 bits
+    };
+    for (const char* line : bad) {
+        std::stringstream in(std::string(line) + "\n");
+        std::vector<Op> ops;
+        std::string err;
+        CHECK(!readCsv(in, ops, &err));
+        CHECK(ops.empty());
+        CHECK(err.find("line 1") != std::string::npos);
+    }
+
+    // Windows line endings are accepted, and edge values parse exactly.
+    std::stringstream ok("A,18446744073709551615,B,-3,4294967295\r\nX,0\r\n");
+    std::vector<Op> ops;
+    std::string err;
+    REQUIRE(readCsv(ok, ops, &err));
+    REQUIRE(ops.size() == 2);
+    CHECK(ops[0].id == 18446744073709551615ull);
+    CHECK(ops[0].price == -3);
+    CHECK(ops[0].qty == 4294967295u);
+    CHECK(ops[1].type == OpType::Cancel && ops[1].id == 0);
+}

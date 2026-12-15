@@ -3,6 +3,7 @@
 // Synthetic order-flow generation, CSV (de)serialisation and replay helpers.
 // Everything produced here is synthetic; it is not derived from any real market data.
 
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -11,6 +12,7 @@
 #include <random>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include "reference_book.hpp"
@@ -180,54 +182,57 @@ inline void writeCsv(std::ostream& out, const Op& op) {
     }
 }
 
-// Returns false on a malformed line (and sets *err).
+// Parses a whole field as a base-10 integer of type T. Rejects empty fields, signs on
+// unsigned types, leading spaces, trailing characters and values that do not fit T.
+template <class T>
+inline bool parseField(const std::string& s, T& v) {
+    const char* first = s.data();
+    const char* last = first + s.size();
+    const auto r = std::from_chars(first, last, v);
+    return r.ec == std::errc{} && r.ptr == last;
+}
+
+// Returns false on a malformed line (and sets *err). Trailing '\r' (CRLF files) is ignored.
 inline bool readCsv(std::istream& in, std::vector<Op>& out, std::string* err = nullptr) {
     std::string line;
     std::size_t lineNo = 0;
     while (std::getline(in, line)) {
         ++lineNo;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
         if (line.empty() || line[0] == '#') continue;
         std::vector<std::string> f;
         std::stringstream ss(line);
         for (std::string tok; std::getline(ss, tok, ',');) f.push_back(tok);
+        // getline drops a trailing empty field ("M,1,S," gives three tokens); keep it.
+        if (line.back() == ',') f.emplace_back();
         auto bad = [&] {
             if (err) *err = "line " + std::to_string(lineNo) + ": " + line;
             return false;
         };
-        try {
-            auto side = [&](const std::string& t, Side& sd) {
-                if (t == "B") sd = Side::Buy;
-                else if (t == "S") sd = Side::Sell;
-                else return false;
-                return true;
-            };
-            Op op{};
-            if (f[0] == "A" && f.size() == 5) {
-                op.type = OpType::Limit;
-                op.id = std::stoull(f[1]);
-                if (!side(f[2], op.side)) return bad();
-                op.price = std::stoi(f[3]);
-                op.qty = static_cast<Qty>(std::stoul(f[4]));
-            } else if (f[0] == "M" && f.size() == 4) {
-                op.type = OpType::Market;
-                op.id = std::stoull(f[1]);
-                if (!side(f[2], op.side)) return bad();
-                op.qty = static_cast<Qty>(std::stoul(f[3]));
-            } else if (f[0] == "X" && f.size() == 2) {
-                op.type = OpType::Cancel;
-                op.id = std::stoull(f[1]);
-            } else if (f[0] == "R" && f.size() == 4) {
-                op.type = OpType::Modify;
-                op.id = std::stoull(f[1]);
-                op.price = std::stoi(f[2]);
-                op.qty = static_cast<Qty>(std::stoul(f[3]));
-            } else {
-                return bad();
-            }
-            out.push_back(op);
-        } catch (const std::exception&) {
-            return bad();
+        auto side = [](const std::string& t, Side& sd) {
+            if (t == "B") sd = Side::Buy;
+            else if (t == "S") sd = Side::Sell;
+            else return false;
+            return true;
+        };
+        Op op{};
+        bool ok = false;
+        if (f[0] == "A" && f.size() == 5) {
+            op.type = OpType::Limit;
+            ok = parseField(f[1], op.id) && side(f[2], op.side) && parseField(f[3], op.price) &&
+                 parseField(f[4], op.qty);
+        } else if (f[0] == "M" && f.size() == 4) {
+            op.type = OpType::Market;
+            ok = parseField(f[1], op.id) && side(f[2], op.side) && parseField(f[3], op.qty);
+        } else if (f[0] == "X" && f.size() == 2) {
+            op.type = OpType::Cancel;
+            ok = parseField(f[1], op.id);
+        } else if (f[0] == "R" && f.size() == 4) {
+            op.type = OpType::Modify;
+            ok = parseField(f[1], op.id) && parseField(f[2], op.price) && parseField(f[3], op.qty);
         }
+        if (!ok) return bad();
+        out.push_back(op);
     }
     return true;
 }

@@ -76,8 +76,8 @@ call it throughout the differential run.
   differential test replays the benchmark generator's stream (310,000 ops including 5%
   modifies, 107,556 trades).
 
-Result: **59/59 tests passed, 2,592,007 assertions, 0 failures** (release build), and the
-same 59/59 under `-fsanitize=address,undefined` with no sanitizer reports. LeakSanitizer
+Result: **60/60 tests passed, 2,592,040 assertions, 0 failures** (release build), and the
+same 60/60 under `-fsanitize=address,undefined` with no sanitizer reports. LeakSanitizer
 is not available on Apple arm64, so leaks are not checked by that run.
 
 ## Benchmark results
@@ -168,6 +168,11 @@ M,<id>,<B|S>,<qty>           market
 X,<id>                       cancel
 R,<id>,<price>,<qty>         modify (cancel-replace)
 ```
+
+Numeric fields must be plain base-10 integers that fit their type (64-bit unsigned id,
+32-bit signed price, 32-bit unsigned quantity); a sign on an unsigned field, spaces,
+trailing characters or an out-of-range value make `readCsv` reject the line and report
+its number. Lines starting with `#` are comments, and CRLF line endings are accepted.
 
 ## Layout
 
